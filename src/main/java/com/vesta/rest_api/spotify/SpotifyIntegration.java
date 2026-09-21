@@ -66,6 +66,7 @@ public class SpotifyIntegration {
     private static final Logger LOG = LogManager.getLogger(SpotifyIntegration.class);
 
     private SpotifyState board;
+    private String previousBoardState;
 
     private final StateBroadcastService broadcaster;
 
@@ -74,7 +75,7 @@ public class SpotifyIntegration {
 
         // Set broadcaster
         this.broadcaster = stateBroadcastService;
-        board = new SpotifyState();
+        board = new SpotifyState(vestaboardKey);
 
         // build Spotify API client
         try {
@@ -87,6 +88,12 @@ public class SpotifyIntegration {
             LOG.warn("Failed to initialize SpotifyApi. ERROR_MSG: " + e.getLocalizedMessage());
         }
 
+    }
+
+    SpotifyIntegration(SpotifyApi spot, SpotifyState board, StateBroadcastService broadcaster) {
+        this.spot = spot;
+        this.board = board;
+        this.broadcaster = broadcaster;
     }
 
     /**
@@ -113,12 +120,22 @@ public class SpotifyIntegration {
      * @param auth_code
      * @return
      */
-    public boolean useAuthToken(String auth_code) {
+    public synchronized boolean useAuthToken(String auth_code) {
         try {
             AuthorizationCodeCredentials creds = spot
                     .authorizationCode(auth_code)
                     .build()
                     .execute();
+            if (previousBoardState == null) {
+                String snapshot = board.getState();
+                if (snapshot == null) {
+                    clearAuthentication();
+                    board.setisConnected(false);
+                    return false;
+                }
+                previousBoardState = snapshot;
+            }
+            board.setisConnected(true);
             spot.setAccessToken(creds.getAccessToken());
             spot.setRefreshToken(creds.getRefreshToken());
             isAuthenticated.set(true);
@@ -134,7 +151,7 @@ public class SpotifyIntegration {
     }
 
     /** Disconnects the users account from the application. */
-    public void logout() {
+    private void clearAuthentication() {
         LOG.info("Logged out, resetting spotify auth");
         // clear tokens and auth state
         if (spot != null) {
@@ -146,7 +163,25 @@ public class SpotifyIntegration {
         isPlayingCached.set(false);
         connectedUserCached.set(null);
 
+    }
+
+    /** Returns false if restoration failed; authentication is always cleared. */
+    public synchronized boolean logout() {
+        clearAuthentication();
+        board.setisConnected(false);
+        boolean restored = true;
+        if (previousBoardState != null) {
+            try {
+                restored = board.restoreState(previousBoardState);
+            } catch (Exception e) {
+                LOG.error("Failed to restore board", e);
+                restored = false;
+            }
+            if (restored) previousBoardState = null;
+            else LOG.warn("Board restoration failed; retaining snapshot for retry");
+        }
         broadcaster.broadCastState("logout", board);
+        return restored;
     }
 
     /**
@@ -155,7 +190,7 @@ public class SpotifyIntegration {
      * 
      * @return true if refresh was successful, false otherwise
      */
-    public boolean refreshAccessToken() {
+    public synchronized boolean refreshAccessToken() {
         try {
             if (spot.getRefreshToken() == null) {
                 LOG.warn("Cannot refresh token: no refresh token available");
@@ -424,7 +459,7 @@ public class SpotifyIntegration {
      * Main function that runs the main program, designed to be run every n seconds,
      * if the song playing is different from the last time it ran, update the board.
      */
-    public void run() {
+    public synchronized void run() {
         try {
             // Won't run if spotify isn't authenticated, that way I won't get any errors.
             if (isConnectedCached.get()) {
@@ -492,7 +527,8 @@ public class SpotifyIntegration {
      * Update the cache.
      * Call this sparingly, as this can result in rate limits.
      */
-    public void updateCache() {
+    public synchronized void updateCache() {
+        if (!isAuthenticated.get()) return;
         try {
             isConnectedCached.set(isAuthenticated.get());
             connectedUserCached.set(getConnectedUser());

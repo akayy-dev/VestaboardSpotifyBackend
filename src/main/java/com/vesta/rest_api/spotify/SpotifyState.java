@@ -51,6 +51,8 @@ public class SpotifyState extends Vestaboard {
 	 * Used primarily in schedulePush()
 	 */
 	private boolean updatePending = false;
+	private TimerTask pendingTask;
+	private long generation;
 	
 
 	/**
@@ -62,7 +64,11 @@ public class SpotifyState extends Vestaboard {
 	private final Timer timer = new Timer("SpotifyState-Timer", true); // daemon thread
 
 	public SpotifyState() {
-		super(System.getenv("VESTABOARD_KEY"));
+		this(System.getenv("VESTABOARD_KEY"));
+	}
+
+	public SpotifyState(String key) {
+		super(key);
 		LOG.info("Attaching observers to SpotifyState object.");
 		LOG.info("Observers attached!");
 
@@ -82,7 +88,7 @@ public class SpotifyState extends Vestaboard {
 	 *
 	 * @return the next {@link Song} in the playlist.
 	 */
-	public Song getNextSong() {
+	public synchronized Song getNextSong() {
 		return nextSong;
 	}
 
@@ -91,7 +97,7 @@ public class SpotifyState extends Vestaboard {
 	 *
 	 * @param nextSong the Song object representing the next song
 	 */
-	public void setNextSong(Song nextSong) {
+	public synchronized void setNextSong(Song nextSong) {
 		if (nextSong == null) {
 			LOG.debug("Attempted to set next song to null, ignoring");
 			return;
@@ -129,11 +135,11 @@ public class SpotifyState extends Vestaboard {
 		sendRaw(VBML);
 	}
 
-	public Song getCurrentSong() {
+	public synchronized Song getCurrentSong() {
 		return currentSong;
 	}
 
-	public void setCurrentSong(Song currentSong) {
+	public synchronized void setCurrentSong(Song currentSong) {
 		if (currentSong == null) {
 			LOG.debug("Attempted to set current song to null, ignoring");
 			return;
@@ -169,7 +175,7 @@ public class SpotifyState extends Vestaboard {
 	 *
 	 * @return true if the service is connected, false otherwise.
 	 */
-	public boolean isConnected() {
+	public synchronized boolean isConnected() {
 		return isConnected;
 	}
 
@@ -179,8 +185,17 @@ public class SpotifyState extends Vestaboard {
 	 * @param isConnected a boolean indicating whether the Spotify service is
 	 *                    connected (true) or not (false)
 	 */
-	public void setisConnected(boolean isConnected) {
+	public synchronized void setisConnected(boolean isConnected) {
 		this.isConnected = isConnected;
+		if (!isConnected) {
+			generation++;
+			if (pendingTask != null) pendingTask.cancel();
+			timer.purge();
+			pendingTask = null;
+			updatePending = false;
+			currentSong = new Song("", "", "");
+			nextSong = new Song("", "", "");
+		}
 	}
 
 	
@@ -192,15 +207,20 @@ public class SpotifyState extends Vestaboard {
 	 */
 	private void schedulePush() {
 		// debounce
-		if (!updatePending) {
+		if (isConnected && !updatePending) {
+			long scheduledGeneration = generation;
 			updatePending = true;
-			timer.schedule(new TimerTask() {
+			pendingTask = new TimerTask() {
 				@Override
 				public void run() {
-					push();
-					updatePending = false;
+					synchronized (SpotifyState.this) {
+						if (!isConnected || generation != scheduledGeneration) return;
+						try { push(); }
+						finally { updatePending = false; pendingTask = null; }
+					}
 				}
-			}, 100); // Delay of 100 milliseconds
+			};
+			timer.schedule(pendingTask, 100); // Delay of 100 milliseconds
 		}
 	}
 }

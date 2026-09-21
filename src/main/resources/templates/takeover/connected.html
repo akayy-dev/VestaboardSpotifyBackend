@@ -10,7 +10,9 @@
 <body>
     <div layout:fragment="content" class="flex flex-col items-center gap-[46px]">
         <div th:replace="~{fragments/nowplaying :: nowplaying(${user}, ${current}, ${upNext})}"></div>
-        <div th:replace="~{fragments/button :: button(Logout)}"></div>
+        <form th:action="@{/logout}" method="get">
+            <button th:replace="~{fragments/button :: button('Logout')}"></button>
+        </form>
     </div>
 </body>
 

@@ -1,6 +1,10 @@
 package com.vesta.rest_api.vestaboard;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import org.apache.http.client.config.RequestConfig;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -27,6 +31,52 @@ public class Vestaboard {
         this.gson = new Gson();
     }
 
+    protected CloseableHttpClient createClient() {
+        RequestConfig config = RequestConfig.custom()
+                .setConnectTimeout(5000).setConnectionRequestTimeout(5000)
+                .setSocketTimeout(5000).build();
+        return HttpClients.custom().setDefaultRequestConfig(config).disableAutomaticRetries().build();
+    }
+
+    private void checkStatus(HttpResponse response) {
+        int status = response.getStatusLine().getStatusCode();
+        if (status < 200 || status >= 300) {
+            throw new IllegalStateException("Vestaboard HTTP status " + status);
+        }
+    }
+
+    private JsonArray validateLayout(String layout) {
+        JsonArray rows = JsonParser.parseString(layout).getAsJsonArray();
+        if (rows.isEmpty()) throw new IllegalArgumentException("Empty layout");
+        int width = rows.get(0).getAsJsonArray().size();
+        if (width == 0) throw new IllegalArgumentException("Empty row");
+        for (JsonElement row : rows) {
+            if (row.getAsJsonArray().size() != width) throw new IllegalArgumentException("Uneven rows");
+            for (JsonElement cell : row.getAsJsonArray()) {
+                if (!cell.isJsonPrimitive() || !cell.getAsJsonPrimitive().isNumber()
+                        || !cell.getAsString().matches("[0-9]+") || cell.getAsBigDecimal().intValueExact() > 71) {
+                    throw new IllegalArgumentException("Invalid character code");
+                }
+            }
+        }
+        return rows;
+    }
+
+    public boolean restoreState(String layout) {
+        try (CloseableHttpClient client = createClient()) {
+            JsonArray characters = validateLayout(layout);
+            HttpPost request = new HttpPost("https://rw.vestaboard.com");
+            request.setHeader("X-Vestaboard-Read-Write-Key", key);
+            request.setHeader("Content-Type", "application/json");
+            request.setEntity(new StringEntity(gson.toJson(Map.of("characters", characters))));
+            checkStatus(client.execute(request));
+            return true;
+        } catch (Exception e) {
+            LOG.error("Failed to restore Vestaboard state: {}", e.getMessage());
+            return false;
+        }
+    }
+
     /**
      * Retrieves the state from the Vestaboard API.
      *
@@ -39,17 +89,19 @@ public class Vestaboard {
      *         null if an exception occurs.
      */
     public String getState() {
-        try (CloseableHttpClient client = HttpClients.createDefault()) {
+        try (CloseableHttpClient client = createClient()) {
             HttpGet request = new HttpGet("https://rw.vestaboard.com/");
             request.setHeader("X-Vestaboard-Read-Write-Key", this.key);
 
             HttpResponse response = client.execute(request);
-            String result = EntityUtils.toString(response.getEntity());
+            checkStatus(response);
+                String result = EntityUtils.toString(response.getEntity());
 
             Map<String, Map<String, String>> json = gson.fromJson(
                     result,
                     Map.class);
             String state = json.get("currentMessage").get("layout");
+            validateLayout(state);
             return state;
         } catch (Exception e) {
             LOG.error("Failed to get Vestaboard state: {}", e.getMessage());
@@ -66,7 +118,7 @@ public class Vestaboard {
      */
     public String sendMessage(String message) {
         // send a message with a string
-        try (CloseableHttpClient client = HttpClients.createDefault()) {
+        try (CloseableHttpClient client = createClient()) {
             HttpPost request = new HttpPost("https://rw.vestaboard.com");
             request.setHeader("X-Vestaboard-Read-Write-Key", this.key);
             request.setHeader("Content-Type", "application/json");
@@ -79,6 +131,7 @@ public class Vestaboard {
 
             try {
                 HttpResponse response = client.execute(request);
+                checkStatus(response);
                 String result = EntityUtils.toString(response.getEntity());
                 return result;
             } catch (Exception e) {
@@ -92,7 +145,7 @@ public class Vestaboard {
     }
 
     public HashMap<String, String> sendRaw(String body) {
-        try (CloseableHttpClient client = HttpClients.createDefault()) {
+        try (CloseableHttpClient client = createClient()) {
             HttpPost request = new HttpPost("https://rw.vestaboard.com");
             request.setHeader("X-Vestaboard-Read-Write-Key", this.key);
             request.setHeader("Content-Type", "application/json");
@@ -101,6 +154,7 @@ public class Vestaboard {
 
             try {
                 HttpResponse response = client.execute(request);
+                checkStatus(response);
                 String result = EntityUtils.toString(response.getEntity());
                 HashMap<String, String> responseMap = gson.fromJson(result, HashMap.class);
                 return responseMap;

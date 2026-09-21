@@ -18,6 +18,7 @@
 
 <body
     class="bg-gradient-to-br from-berry to-mango h-screen w-screen justify-center items-center flex flex-col text-white">
+    <p th:if="${errorMessage}" th:text="${errorMessage}" role="alert"></p>
     <div layout:fragment="content">
 
     </div>

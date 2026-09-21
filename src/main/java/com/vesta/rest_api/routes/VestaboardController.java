@@ -32,9 +32,9 @@ public class VestaboardController {
         // BUG: Despite returning true, when using accounts other than mine
         // I can't utilize the API, will work on this later.
         LOG.debug("Processing auth token (token redacted for security)");
-        spot.useAuthToken(token);
-        attributes.addFlashAttribute("flashAttribute", "redirectWithRedirectView");
-        attributes.addAttribute("attribute", "redirectWithRedirectView");
+        if (!spot.useAuthToken(token)) {
+            attributes.addFlashAttribute("errorMessage", "Could not connect or save the board message. Please try again.");
+        }
         return new RedirectView("/");
     }
 
@@ -59,8 +59,11 @@ public class VestaboardController {
     }
 
     @GetMapping("/logout")
-    public void logout() {
-        spot.logout();
+    public RedirectView logout(RedirectAttributes attributes) {
+        if (!spot.logout()) {
+            attributes.addFlashAttribute("errorMessage", "Logged out, but the previous board message could not be restored. Try /logout again to retry.");
+        }
+        return new RedirectView("/");
     }
 
     /**
